@@ -219,6 +219,7 @@ Each band responds to a different portion of the electromagnetic spectrum. Befor
 #| message: false
 #| fig-height: 6
 
+# Plot grayscale bands
 plot(landsat, col = gray.colors(256))                                                                                 
 ```
 
