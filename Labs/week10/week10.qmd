@@ -1,0 +1,259 @@
+---
+title: "Week 10: Lab"
+subtitle: "EDS 223: Geospatial Analysis & Remote Sensing"
+author: "Ruth Oliver"
+date: last-modified
+execute: 
+  eval: true
+format:
+  html:
+    toc: true
+editor_options: 
+  chunk_output_type: console
+---
+
+::: {.gray-text .center-text}
+[NEON](https://www.neonscience.org/field-sites/sjer){target="_blank"}
+:::
+
+# Background
+The National Science Foundation's [National Ecological Observatory Network (NEON)](https://www.neonscience.org/about) collects standardized, open-access ecological data at 81 freshwater and terrestrial field sites across the country. In addition to an amazing array of on-the-ground surveys, they also periodically collect Lidar data at the sites. All data is publicly available through the NEON Data Portal.
+
+For this exercise, we will imagine that we are interested in studying canopy structure (tree height) at the San Joaquin Experimental Range in California. We're interested in figuring out if we can rely on the Lidar data NEON is collecting by comparing tree height estimates to on-the-ground field surveys. If the estimates between the two methods are similar, we could save ourselves a lot of time and effort measuring trees!
+
+This lab is based on [materials](https://www.neonscience.org/resources/learning-hub/tutorials/introduction-light-detection-and-ranging-lidar-explore-point) developed by Edmund Hart, Leah Wasser, and Donal O'Leary for NEON.
+
+# Task
+To estimate tree height from Lidar data, we will create a canopy height model (CHM) from Lidar-derived digital surface and terrain models. We will then extract tree height estimates within the locations of on-the-ground surveys and compare Lidar estimates to measured tree height in each plot. 
+
+:::{.callout-note icon=true}
+# Getting started
+To get started, fork and clone [this repository](https://github.com/EDS-223-Geospatial/eds223-week10){target="_blank"} to access all necessary data.
+:::
+
+## 1. Data
+
+### Lidar data
+
+- digital surface models (DSM) represent the elevation of the top of all objects
+- digital terrain model (DTM) represent the elevation of the ground (or terrain)
+
+**Data files:**
+
+- `SJER2013_DSM.tif`
+- `SJER2013_DTM.tif`
+
+### Vegetation plot geometries
+
+- Contains locations of vegetation surveys
+- Polygons representing 20m buffer around plot centroids
+
+**Data file:** `SJERPlotCentroids_Buffer.shp`
+
+### Vegetation surveys
+
+- Measurements for individual trees in each plot
+
+**Data files:**
+- `D17_2013_vegStr.csv`
+- Metadata available in `D17_2013_vegStr_metadata_desc.csv`
+
+
+# Workflow
+
+## 1. Set up
+
+Let's load all necessary packages:
+
+```{r}
+#| warning: false
+#| message: false
+library(terra)
+library(sf)
+library(tidyverse)
+library(tmap)
+library(here)
+```
+
+## 2. Load Lidar data
+
+```{r}
+#| eval: false
+# digital surface model (DSM)
+dsm <- rast(here::here("EDS223-labs-discussions","Labs","week10","data", "SJER2013_DSM.tif"))
+
+# digital terrain model (DTM)
+dtm <- rast(here::here("EDS223-labs-discussions","Labs","week10","data", "SJER2013_DTM.tif"))
+```
+
+
+Let's check if the DSM and DTM have the same resolution, position, and extent by creating a raster stack:
+
+```{r check-raster}
+test_raster <- c(dsm, dtm)
+
+ext(dsm) == ext(dtm)
+res(dsm) == res(dtm)
+origin(dsm) == origin(dtm)
+```
+
+Create the canopy height model (CHM) or the height of all objects by finding the difference between the DSM and DTM:
+
+```{r compute-chm}
+chm <- dsm - dtm
+
+summary(chm)
+```
+
+
+
+We can see that our canopy height model has some negative values. A negative value here would mean the top of the canopy level came out lower than the ground, which doesn't make sense for vegetation height. Let's reclassify to have any negative pixels be NA. 
+```{r}
+# reclassify negative values as NA
+rcl <- matrix(c(-Inf, 0, NA), ncol = 3, byrow = TRUE)
+
+chm <- classify(chm, rcl = rcl)
+
+summary(chm)
+```
+
+
+```{r}
+#| warning: false
+#| message: false
+#| code-fold: true
+tm_shape(chm) +
+  tm_raster(col.legend = tm_legend("Canopy height (m)"),
+  col.scale = tm_scale_continuous(values = "Greens"))+ 
+  tm_title("Canopy Height Model")
+```
+
+## 3. Load vegetation plot geometries
+
+This includes the spatial locations of each study plot as 20 m buffer polygons around plot centroids.
+
+```{r}
+#| eval: false
+# read in plot centroids
+plot_centroids <- st_read(here::here("EDS223-labs-discussions","Labs","week10","data", "PlotCentroids", "SJERPlotCentroids_Buffer.shp"))
+```
+
+
+```{r}
+# test if the plot CRS matches the Lidar CRS
+if(st_crs(plot_centroids) == st_crs(chm)) {
+  print("coordinate reference systems match")
+} else{
+  plot_centroids <- st_transform(plot_centroids, crs = st_crs(chm))
+}
+```
+
+
+
+
+Now let's see where these plots fall relative to the canopy height model:
+
+```{r}
+#| warning: false
+#| message: false
+#| code-fold: true
+tm_shape(chm) +
+  tm_raster(col.legend = tm_legend("Canopy height (m)"),
+  col.scale = tm_scale_continuous(values = "Greens")) +
+  tm_shape(plot_centroids) +
+  tm_polygons(fill_alpha = 0, col = "black")
+```
+
+## 4. Load vegetation survey data
+
+```{r}
+#| eval: false
+veg_surveys_raw <- read.csv(here::here("EDS223-labs-discussions","Labs","week10","data", "VegetationData", "D17_2013_vegStr.csv"))
+```
+
+
+```{r}
+knitr::kable(head(veg_surveys_raw))
+```
+
+Let's find the maximum tree height in each plot:
+
+```{r load-surveys}
+# find the maximum tree height in each plot
+veg_surveys <- veg_surveys_raw %>%
+  group_by(plotid) %>%
+  summarise("survey_height" = max(stemheight, na.rm = TRUE))
+```
+
+Now find the maximum tree height in each plot as determined by the CHM:
+
+```{r extract-height}
+extract_chm_height <- terra::extract(chm, plot_centroids, fun = max, na.rm = TRUE) %>%
+  rename(chm_height = SJER2013_DSM) %>%
+  select(chm_height)
+```
+
+Combine tree height estimates from the Lidar and plot surveys:
+
+```{r join-data}
+plot_centroids <- cbind(plot_centroids, extract_chm_height) %>%
+  left_join(.,veg_surveys, by = c("Plot_ID" = "plotid"))
+```
+
+## 5. Plot results
+
+Let's compare the estimates between the two methods: Lidar and on-the-ground surveys
+
+- To make the comparison, we'll add a 1:1 line
+  - If all the points fall along this line it means that both methods give the same answer
+
+
+```{r}
+#| warning: false
+#| message: false
+#| code-fold: true
+ggplot(plot_centroids, aes(y=chm_height, x= survey_height)) +
+  geom_abline(slope=1, intercept=0, alpha=.5, lty=2) + #plotting our "1:1" line
+  geom_point() +
+  ggtitle("Validating Lidar measurements") +
+  xlab("Maximum Measured Height (m)") +
+  ylab("Maximum Lidar Height (m)")
+
+```
+
+We've now compared Lidar estimates of tree height to on-the-ground measurements!
+
+:::{.callout-warning icon=true}
+# Interpreting results
+It looks like the Lidar estimates tend to underestimate tree height for shorter trees and overestimates tree height for taller trees. Or maybe human observers underestimate the height of tall trees because they're challenging to measure? Or maybe the digital terrain model misjudged the elevation of the ground? There could be many reasons that the answers don't line up! It's then up to the researcher to figure out if the mismatch is important for their problem.
+:::
+
+Now let's map *where* the mismatches are largest. We'll calculate the residual (Lidar estimate minus field measurement) for each plot and overlay it on the CHM. Plots where Lidar overestimated will appear blue; plots where it underestimated will appear red.
+
+```{r}
+#| warning: false
+#| message: false
+#| code-fold: true
+plot_centroids <- plot_centroids %>%
+  mutate(residual = chm_height - survey_height)
+
+tm_shape(chm) +
+  tm_raster(col.legend = tm_legend("Canopy height (m)"),
+  col.scale = tm_scale_continuous(values = "Greens")) +
+  tm_shape(plot_centroids) +
+  tm_dots(
+    fill = "residual",
+    fill.scale = tm_scale_continuous(
+      values = "RdYlBu",
+      midpoint = 0
+    ),
+    fill.legend = tm_legend("Lidar – survey (m)"),
+    size = 0.5
+  ) +
+  tm_title("Spatial distribution of Lidar residuals")
+```
+
+
+
+
+
