@@ -1,0 +1,82 @@
+---
+title: "Week 10: Hackathon"
+subtitle: "EDS 223: Geospatial Analysis & Remote Sensing"
+author: "Sophia, Michaela, Elyse, Courtney, Priscilla"
+date: last-modified
+execute: 
+  eval: true
+format:
+  html:
+    toc: true
+editor_options: 
+  chunk_output_type: console
+---
+
+# Load Packages
+
+```{r}
+#| warning: false
+#| message: false
+library(terra)
+library(sf)
+library(tidyverse)
+library(tmap)
+library(here)
+```
+
+# Load Data
+
+```{r}
+#| eval: false
+
+# digital surface model (DSM)
+dsm <- rast(here::here("EDS223-labs-discussions","Labs","week10","data", "output_hh.tif"))
+
+# digital surface model (DSM)
+slope <- rast(here::here("EDS223-labs-discussions","Labs","week10","data", "viz" ,"viz.hh_slope.tif"))
+
+# digital surface model (DSM)
+rough <- rast(here::here("EDS223-labs-discussions","Labs","week10","data", "viz","viz.hh_roughness.tif"))
+
+```
+
+```{r check-raster}
+print(ext(dsm))
+print(res(dsm))
+print(origin(dsm))
+print(crs(dsm))
+```
+
+```{r}
+#| warning: false
+#| message: false
+#| code-fold: true
+
+tm_shape(dsm) +
+  tm_raster(col.legend = tm_legend("Elevation (meters)"),
+  col.scale = tm_scale_continuous(values = "Blues"))+ 
+  tm_title("Joshua Tree National Park Elevation")
+```
+
+```{r}
+#| warning: false
+#| message: false
+#| code-fold: true
+
+tm_shape(slope) +
+  tm_raster(col.legend = tm_legend("Slope (degrees)"),
+  col.scale = tm_scale_continuous(values = "Reds"))+ 
+  tm_title("Joshua Tree National Park Slope")
+```
+
+```{r}
+#| warning: false
+#| message: false
+#| code-fold: true
+
+tm_shape(rough) +
+  tm_raster(col.legend = tm_legend("Roughness (meters)"),
+  col.scale = tm_scale_continuous(values = "viridis"))+ 
+  tm_title("Joshua Tree National Park Roughness")
+```
+
